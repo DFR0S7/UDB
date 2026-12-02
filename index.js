@@ -2416,8 +2416,8 @@ async function handleAdvance(interaction) {
       const hcRoleName = (config.role_head_coach || 'head coach').trim();
       const hcRole = interaction.guild.roles.cache.find(r => r.name.toLowerCase() === hcRoleName.toLowerCase());
       const seasonMention = hcRole ? `<@&${hcRole.id}> ` : '@everyone ';
-      if (advCh) await advCh.send({ content: seasonMention, embeds: [seasonEmbed] });
-      if (newsCh && newsCh.id !== advCh?.id) await newsCh.send({ embeds: [seasonEmbed] });
+      if (advCh) await advCh.send({ content: seasonMention, embeds: [seasonEmbed] }).catch(e => console.error('[advance] season-start post failed:', e.message));
+      if (newsCh && newsCh.id !== advCh?.id) await newsCh.send({ embeds: [seasonEmbed] }).catch(e => console.error('[advance] news-feed season-start post failed:', e.message));
     }
   }
 
@@ -2575,8 +2575,16 @@ async function handleAdvance(interaction) {
 
   const advanceChannel = findTextChannel(interaction.guild, config.channel_advance_tracker);
   if (advanceChannel) {
-    await advanceChannel.send({ content: mention, embeds: [embed] });
-    await interaction.editReply({ content: `✅ Advance posted in ${advanceChannel}!` });
+    try {
+      await advanceChannel.send({ content: mention, embeds: [embed] });
+      await interaction.editReply({ content: `✅ Advance posted in ${advanceChannel}!` });
+    } catch (sendErr) {
+      console.error(`[advance] Failed to post to advance channel:`, sendErr.message);
+      await interaction.editReply({
+        content: `✅ Advance saved — but couldn't post to ${advanceChannel} (bot is missing permissions in that channel). Ask an admin to check the bot's channel permissions.\n\n${mention}`,
+        embeds: [embed],
+      });
+    }
   } else {
     await interaction.editReply({ content: mention, embeds: [embed] });
   }
@@ -2657,18 +2665,21 @@ async function handleRollbackAdvance(interaction) {
   const ask = async (prompt) => {
     await dm.send(prompt);
     try {
-      const collected = await dm.awaitMessages({ filter: m => m.author.id === interaction.user.id, max: 1, time: 120000, errors: ['time'] });
+      const collected = await dm.awaitMessages({ filter: m => m.author.id === interaction.user.id, max: 1, time: 300000, errors: ['time'] });
       return collected.first().content.trim();
     } catch { return null; }
   };
 
   const askButtons = async (prompt, buttons) => {
-    const row = new ActionRowBuilder().addComponents(
-      buttons.map(b => new ButtonBuilder().setCustomId(b.id).setLabel(b.label).setStyle(b.style || ButtonStyle.Secondary))
-    );
-    const msg = await dm.send({ content: prompt, components: [row] });
+    // Discord allows max 5 buttons per row, max 5 rows per message
+    const builtButtons = buttons.map(b => new ButtonBuilder().setCustomId(b.id).setLabel(b.label).setStyle(b.style || ButtonStyle.Secondary));
+    const rows = [];
+    for (let i = 0; i < builtButtons.length; i += 5) {
+      rows.push(new ActionRowBuilder().addComponents(builtButtons.slice(i, i + 5)));
+    }
+    const msg = await dm.send({ content: prompt, components: rows });
     try {
-      const btn = await msg.awaitMessageComponent({ filter: i => i.user.id === interaction.user.id, time: 120000 });
+      const btn = await msg.awaitMessageComponent({ filter: i => i.user.id === interaction.user.id, time: 300000 });
       await btn.update({ components: [] });
       return btn.customId;
     } catch {
